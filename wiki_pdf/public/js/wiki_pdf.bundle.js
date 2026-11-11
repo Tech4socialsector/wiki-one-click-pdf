@@ -642,6 +642,98 @@
     }
 })();
 
+// Wiki 2: stop an edit from being saved into a different page.
+//
+// Wiki 2 changes pages without a reload (sidebar links, browser Back/Forward).
+// That switches the page Save writes to (wikiPageName and the hidden
+// "wiki-page-name" field) but leaves the editor open with the previous page's
+// text when it happens through Back/Forward, so Save replaced the other page
+// with this one's title and content. Now:
+// - Back/Forward while the editor is open reloads the page instead. Unsaved
+//   text is kept as the browser draft of the page being edited.
+// - Save is refused if the page it would write to isn't the one the editor
+//   loaded its content from.
+(function () {
+    function editor_open() {
+        var el = document.querySelector('.wiki-editor');
+        return !!(el && el.offsetParent !== null);
+    }
+
+    function guard_navigation() {
+        // Capture, so this runs before the wiki's own popstate handler.
+        window.addEventListener('popstate', function (e) {
+            if (window.location.hash.length > 0 || !editor_open()) return;
+            e.stopImmediatePropagation();
+            window.location.reload();
+        }, true);
+    }
+
+    // frappe.msgprint needs form controls that website pages don't load.
+    function show_warning(title, message) {
+        var overlay = document.createElement('div');
+        overlay.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,0.35);'
+            + 'display:flex;align-items:center;justify-content:center;padding:16px');
+        var box = document.createElement('div');
+        box.setAttribute('role', 'alertdialog');
+        box.setAttribute('style', 'max-width:420px;width:100%;background:#fff;color:#1f2328;border-radius:10px;'
+            + 'padding:20px;box-shadow:0 10px 30px rgba(0,0,0,0.25);font-size:14px;line-height:1.5');
+        var heading = document.createElement('div');
+        heading.setAttribute('style', 'font-size:16px;font-weight:600;color:#c62828;margin-bottom:8px');
+        heading.textContent = title;
+        var text = document.createElement('div');
+        text.textContent = message;
+        var ok = document.createElement('button');
+        ok.type = 'button';
+        ok.textContent = 'OK';
+        ok.setAttribute('style', 'margin-top:16px;float:right;padding:6px 16px;border:none;border-radius:6px;'
+            + 'background:#1f2328;color:#fff;cursor:pointer');
+        ok.addEventListener('click', function () { overlay.remove(); });
+        box.appendChild(heading);
+        box.appendChild(text);
+        box.appendChild(ok);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        ok.focus();
+    }
+
+    function guard_save() {
+        if (!window.frappe || typeof frappe.call !== 'function' || frappe.call._wiki_pdf_guarded) return;
+        var loaded_for = null;
+        var original = frappe.call;
+
+        frappe.call = function (opts) {
+            var method = opts && (opts.method || (typeof opts === 'string' ? opts : ''));
+            var args = (opts && opts.args) || {};
+
+            if (method === 'wiki.wiki.doctype.wiki_page.wiki_page.get_markdown_content') {
+                loaded_for = args.wikiPageName || null;
+            } else if (method === 'wiki.wiki.doctype.wiki_page.wiki_page.update'
+                && !args.new && loaded_for && args.name && args.name !== loaded_for) {
+                show_warning('Not saved',
+                    'The editor has the content of a different page than the one it would save to, '
+                    + 'so nothing was saved. This protects the other page from being overwritten. '
+                    + 'Your text is kept as a draft: reload the page, open Edit Page again and save.');
+                return Promise.reject(new Error('Wiki PDF: editor content belongs to another page'));
+            }
+            return original.apply(this, arguments);
+        };
+        frappe.call._wiki_pdf_guarded = true;
+    }
+
+    function init() {
+        // Only on Wiki 2 pages with the page editor.
+        if (!document.getElementById('wiki-editor') || !document.querySelector('[name="wiki-page-name"]')) return;
+        guard_navigation();
+        guard_save();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
+
 // "Image settings" button in the Wiki 2 page editor toolbar: put the cursor on
 // an image line, click it, and pick the alignment and width. The image is
 // rewritten as an <img> with inline styles, which the wiki page and the PDF

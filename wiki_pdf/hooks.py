@@ -19,6 +19,18 @@ update_website_context = "wiki_pdf.wiki_pdf.doctype.wiki_style_settings.wiki_sty
 # button script and the style settings to those pages instead.
 after_request = ["wiki_pdf.web.add_assets_to_wiki_pages"]
 
+# Wiki 3 shows some older page markdown (file links with spaces, images inside
+# <center>) as raw text; this fixes it as pages are rendered.
+#
+# Frappe caches each website page once per language and serves that copy to
+# everyone, but wiki pages differ for logged-in users (the "..." Edit Page
+# menu), so logged-in users skip the cache.
+before_request = [
+    "wiki_pdf.markdown_fix.patch_wiki_renderer",
+    "wiki_pdf.web.skip_page_cache_for_logged_in_users",
+]
+before_job = ["wiki_pdf.markdown_fix.patch_wiki_renderer"]
+
 # Edits only mark the translated PDFs as outdated; they don't start a build
 # (that happens on download, the Friday job, or an admin trigger).
 doc_events = {
